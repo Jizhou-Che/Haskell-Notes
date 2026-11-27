@@ -51,7 +51,7 @@ instance Functor [] where
   fmap g [] = []
   fmap g (x:xs) = fmap g xs ++ [g x]
 
-In fact, for any parameterised type in Haskell, there is at most one function fmap that satisfies the required functor laws (i.e. there is only one way to define it correctly).
+In fact, for any parameterised type in Haskell, there is at most one function fmap that satisfies the required functor laws (i.e. all correct fmap implementations are essentially the same function).
 
 We conclude by noting two key benefits of using functors. Firstly, we now have a function fmap that can be used to process the elements of any structure that is functorial. Secondly, we can define generic functions that can be used with any functor. For example:
 
@@ -283,7 +283,7 @@ instance Monad [] where
 
 An alternative definition could be:
 
-xs >>= f =  concat (map f xs)
+xs >>= f = concat (map f xs)
 
 For lists, it is interesting to note the similarity between the do notation and the list comprehension notation, in their mutual usage of the "<-" syntax. For example, a function that returns all possible ways of pairing elements from two lists can be defined using list comprehension as:
 
@@ -417,17 +417,19 @@ Or even simpler:
 > join :: Monad m => m (m a) -> m a
 > join mmx = mmx >>= id
 
-This function flattens a nested monadic value to a normal monadic value. For example, (join [[1, 2], [3, 4], [5, 6]]) evaluates to ([1, 2, 3, 4, 5, 6]), (join (Just (Just 1))) evaluates to (Just 1), (join (Just Nothing)) evaluates to (Nothing), and (join Nothing) evaluates to (Nothing).
+This function flattens a nested monadic value to a normal monadic value. For example, (join [[1, 2], [3, 4], [5, 6]]) evaluates to ([1, 2, 3, 4, 5, 6]), (join (Just (Just 1))) evaluates to (Just 1), (join (Just Nothing)) evaluates to (Nothing), and (join Nothing) evaluates to (Nothing). In fact, the join function is a crucial part of the mathematical definition of monads in category theory.
 
-As a comprehensive example, let us look at a common effect that encapsulates the manipulation of some form of state that can be changed over time, known as the State Transformer monad. For simplicity, we assume that the state is just an integer value, but this can be modified as required:
+It is interesting to note the type of the id function here: by trying to match the type enforced by mmx and >>= (m a -> m b) against the type by its own definition (a -> a), we get the actual type of it here as (m a -> m a). If we think about it, id is not a function that "introduces" some effect based on a pure argument (a -> m b) as we would normally see. Instead, it takes an effectful argument and simply marks whatever effect it has as the final effect that the outer effect should eventually propagate to. Semantically, the id function is letting the >>= operator take care of the merging of the nested effects while preserving the core content. That is the beauty of Haskell: you care about the type and meaning of expressions, and the type system handles the correctness for you automatically.
+
+As a comprehensive example, let us look at a common effect that encapsulates the manipulation of some form of state that can be changed over time, known as the State monad. For simplicity, we assume that the state is just an integer value, but this can be modified as required:
 
 > type State = Int
 
-A state transformer, abbreviated as ST, should have been of type (State -> State). However, the effect alone is not enough, as we generally wish to return a result value in addition to updating the state. Therefore, we generalise the type of ST to a parameterised type that takes the type of the return value as a parameter:
+The most basic form of function on this type is a state transformer, abbreviated as ST, and it should have been of type (State -> State). However, the effect alone is not enough, as we generally wish to return a result value in addition to updating the state. Therefore, we generalise the type of ST to a parameterised type that takes the type of the return value as a parameter:
 
 type ST a = State -> (a, State)
 
-Now, a function that takes a character and returns an integer while manipulating some states would be of type (Char -> ST Int), which abbreviates the curried function type (Char -> State -> (Int, State)). Notice how the effect of state manipulation is abstracted into ST.
+Now, a function that takes a character and returns an integer while manipulating some states would be of type (Char -> ST Int), which abbreviates the curried function type (Char -> State -> (Int, State)). Notice how the effect of manipulating states underneath computations is abstracted into ST.
 
 Given that ST is a parameterised type, it is natural to try and make it into a monad to facilitate the writing of stateful programs. However, types declared using the type mechanism cannot be made into instances of classes. Hence, we first redefine ST using the newtype mechanism, which requires introducing a dummy constructor S:
 
@@ -436,7 +438,7 @@ Given that ST is a parameterised type, it is natural to try and make it into a m
 It is also convenient to define a special-purpose application function for this type, which simply removes the dummy constructor by supplying an initial state to the state transformer:
 
 > app :: ST a -> State -> (a, State)
-> app (S st) x = st x
+> app (S st) s = st s
 
 We can now make ST into a functor:
 
@@ -469,11 +471,11 @@ As an example of stateful programming, we develop a relabelling function for tre
 > data Tree a = Leaf a | Node (Tree a) (Tree a)
 >               deriving Show
 
-The relabelling function replaces each leaf in a tree with a unique (or "fresh") integer. Without the State Transformer monad we would have to carry the next fresh integer as an additional argument explicitly:
+The relabelling function replaces each leaf in a tree with a unique (or "fresh") integer. Without the State monad we would have to carry the next fresh integer as an additional argument explicitly:
 
 relabel :: Tree a -> Int -> (Tree Int, Int)
 
-But now with our State Transformer monad, we can simplify the type of the relabelling function by abstracting away the manipulation of states, where the state is the next fresh integer:
+But now with our State monad, we can simplify the type of the relabelling function by abstracting away the manipulation of states, where the state is the next fresh integer:
 
 relabel :: Tree a -> ST (Tree Int)
 

@@ -21,7 +21,7 @@ An operator of this type is naturally right-associative, as x0 # x1 # x2 # v can
 
 Notice how right-associative operators intuitively correspond to tail-recursive functions: elements toward the end of the list are evaluated first.
 
-We now define the foldr function, which takes an operator function o (i.e. (#)), a base case value v, and a list of elements as arguments, and returns a calculated result:
+We now define the foldr function, which takes an operator function o (i.e. (#)), a base case value v, and a list of elements as arguments, and returns an evaluated result:
 
 foldr :: (a -> b -> b) -> b -> [a] -> b
 foldr _ v [] = v
@@ -70,7 +70,7 @@ An operator of this type is naturally left-associative, as v # x0 # x1 # x2 can 
 
 Notice how left-associative operators intuitively correspond to normal loops: elements toward the head of the list are evaluated first.
 
-We now define the foldl function, which takes an operator function o (i.e. (#)), a base case value v, and a list of elements as arguments, and returns a calculated result:
+We now define the foldl function, which takes an operator function o (i.e. (#)), a base case value v, and a list of elements as arguments, and returns an evaluated result:
 
 foldl :: (b -> a -> b) -> b -> [a] -> b
 foldl _ v [] = v
@@ -96,19 +96,38 @@ Some examples:
 > reverse2 :: [a] -> [a]
 > reverse2 = foldl (\xs x -> x:xs) []
 
-Remarks:
-
-It is generally intuitive to see the base case value v as an accumulator, as it operates with elements in the list one by one, either in order or in reverse order, to produce the final result. The need of an accumulator can be the intuition to use foldr or foldl for function definition.
+It is generally intuitive to see the base case value v as an accumulator, as it operates with elements in the list one by one, either in order or in reverse order, to produce the final result. The need of an accumulator can be the intuition to use foldr or foldl in function definitions.
 
 When trying to decide which one to use, the most important factor to consider is the type of the operator #, whether it is naturally left-associative or right-associative. It may also help intuitively to think about whether we want to loop through the list in order or in reverse order, so we can proactively design our operator to be left-associative or right associative. For example, if we wish to construct a list as the result, the operator is usually right associative as the cons operator is, therefore it is natural to loop through the list in reverse order with foldr:
 
 > map1 :: (a -> b) -> [a] -> [b]
-> map1 f = foldr (\x xs -> f x : xs) []
+> map1 f = foldr (\x ys -> f x : ys) []
 
 > filter1 :: (a -> Bool) -> [a] -> [a]
 > filter1 p = foldr (\x xs -> if p x then x:xs else xs) []
 
-When a function can be defined using both foldr and foldl, the choice of which definition is preferable is usually made on grounds of efficiency and requires careful consideration of the evaluation mechanism underlying Haskell.
+When a function can be defined using either foldr or foldl, the choice of which definition is preferable is usually made on grounds of efficiency and requires careful consideration of the evaluation mechanism underlying Haskell.
+
+We finally remark that foldr and foldl can be defined in terms of each other. The idea is that because the order of traversal is reversed, instead of accumulating directly into an accumulator, we accumulate a function, which is the computation that is eventually applied to the initial accumulator. The definitions are symmetrical:
+
+foldl o v xs = foldr (\x f -> \acc -> f (o acc x)) id xs v
+foldr o v xs = foldl (\x f -> \acc -> f (o x acc)) id xs v
+
+Let us take the first one as example and break it down. (foldr (\x f -> \acc -> f (o acc x)) id xs) folds the list to the right to accumulate the computation function that is eventually applied to v, so x is the list element given from right to left, and f is the computation function accumulated to this point, which is simply id initially. (\acc -> f (o acc x)) is therefore the new accumulated computation function, and will become the new f in the next iteration.
+
+Let us now focus on how we construct the new computation function based on x and f. Remember that the computation function is always expecting an actual accumulated value from downstream computations, and should eventually be applied to the initial accumulator v, so it assumes an actual accumulated value acc exists and takes it as an argument. It then constructs the new accumulator (o acc x) and feeds it to the previously accumulated computation function f. Therefore, later arrived list elements will be evaluated first in order to compute the expected accumulator. And because the list elements are arriving in reverse order, the previously "remembered" list elements are actually accumulated in the desired order. The clever trick is that, by creating a stack of lambdas, we let the nature of stacks take care of the reversal for us, essentially deferring evaluations that we are not ready to deal with at the moment and saving them for later.
+
+To illustrate, let us evaluate (foldl o v [x0, x1, x2]), by walking through the accumulation of the computation function (foldr (\x f -> \acc -> f (o acc x)) id [x0, x1, x2]):
+
+With (x = x2, f = id): f' = \acc2 -> id (o acc2 x2) = \acc2 -> o acc2 x2
+With (x = x1, f = \acc2 -> o acc2 x2): f' = \acc1 -> (\acc2 -> o acc2 x2) (o acc1 x1) = \acc1 -> o (o acc1 x1) x2
+With (x = x0, f = \acc1 -> o (o acc1 x1) x2): f' = \acc0 -> (\acc1 -> o (o acc1 x1) x2) (o acc0 x0) = \acc0 -> o (o (o acc0 x0) x1) x2
+
+Finally, by applying the accumulated computation function to the initial accumulator v, and writing the operator function o in operator form, we get:
+
+o (o (o v x0) x1) x2 = ((v # x0) # x1) # x2
+
+This is exactly the behaviour of (foldl o v [x0, x1, x2]).
 
 --------
 
@@ -414,7 +433,7 @@ In addition to the traverse primitive, the Traversable class also includes the f
 sequenceA :: Applicative f => t (f a) -> f (t a)
 sequenceA = traverse id
 
-This function transforms a data structure whose elements are applicative actions into a single such action that returns a data structure. The definition states that this can be achieved by traversing the elements of the structure using the identity function, which in this case has type (f a -> f a). The sequencing of actions is taken care of by the applicative nature of the traverse function.
+This function transforms a data structure whose elements are applicative actions into a single such action that returns a data structure. The definition states that this can be achieved by traversing the elements of the structure using the identity function, which in this case has type (f a -> f a). The sequencing of actions is taken care of by the applicative nature of the traverse function. This classic technique of using id as the "effectful function" to let the underlying mechanics take care of the merging of effects was also used in the definition of the join function for monads, as we have previously seen.
 
 Conversely, the class declaration also includes a default definition for traverse in terms of sequenceA, which expresses that to traverse a data structure using an effectful function, we can first apply the function to each element using fmap, and then combine all the effects using sequenceA:
 
